@@ -327,6 +327,14 @@
 
     .change-file { display: none; }
     body.has-data .change-file { display: inline-flex; justify-self: start; }
+    /* A host page that hands records in (TeacherMapHost) leaves no file to
+       choose: no drop zone, sample, help or change-file button, and no
+       getting-started panel. */
+    html.host-managed #onboarding,
+    html.host-managed .file-label,
+    html.host-managed .upload-controls,
+    html.host-managed .help-panel,
+    html.host-managed .change-file { display: none !important; }
 
     body.has-data .topbar {
       grid-template-columns: minmax(0, 1fr);
@@ -7694,7 +7702,8 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
         const name = input.name || "Uploaded CSV";
         let parsed;
         try {
-          parsed = parseCSV(input.text);
+          // A host page can hand records in already read (TeacherMapHost.load).
+          parsed = input.parsed || parseCSV(input.text);
         } catch (error) {
           console.error(error);
           rejected.push(name + " could not be parsed as a CSV");
@@ -25021,6 +25030,315 @@ ${sheets.join("\n")}
 
     function escapeAttr(value) {
       return escapeHTML(value);
+    }
+
+    // ---------------------------------------------------------------------
+    // Combined export reader, and a way for a host page to hand records in
+    // ---------------------------------------------------------------------
+    // NWEA's combined export is one row per student per test sitting, with the
+    // growth columns for every window written on the row of the test that ends
+    // it ("FallToWinterObservedGrowth" sits on the winter row). The dashboard
+    // reads a growth report, which is one row per student and subject with the
+    // two windows side by side. This reader makes the second from the first:
+    //
+    //   - per student and subject, the latest term is the current test;
+    //   - the growth window is the one that ends at that term and whose start
+    //     term the student also sat, Fall first (Fall to Winter, Fall to
+    //     Spring, Fall to Fall), then Winter, then the same season a year back;
+    //     a window with no growth figures at all is passed over;
+    //   - with no window, the projection from that term to the end of the year
+    //     (Fall to Spring, Winter to Spring) is kept, as in a projection export;
+    //   - the goal columns (Goal1Name, Goal1RitScore ...) become the
+    //     instructional areas.
+    //
+    // Every row is read as plain text and nothing leaves the page.
+    const COMBINED_SEASONS = ["fall", "winter", "spring"];
+    const COMBINED_WINDOWS = {
+      fall: [["FallToFall", "fall", 1]],
+      winter: [["FallToWinter", "fall", 0], ["WinterToWinter", "winter", 1]],
+      spring: [["FallToSpring", "fall", 0], ["WinterToSpring", "winter", 0], ["SpringToSpring", "spring", 1]]
+    };
+    const COMBINED_PROJECTION_WINDOW = { fall: "FallToSpring", winter: "WinterToSpring" };
+    const COMBINED_SEASON_NAMES = { fall: "Fall", winter: "Winter", spring: "Spring" };
+
+    // "Fall 2026-2027" is the fall that starts the 2026-2027 year. A label with
+    // one year ("Spring 2027") names the calendar year the term ends in, except
+    // for fall, which names the year it starts in.
+    function parseCombinedTerm(text) {
+      const label = cleanString(text);
+      const season = detectSeasonFromText(label);
+      if (!season) return null;
+      const range = label.match(/(\d{4})\s*[-–\/]\s*(\d{2,4})/);
+      let year = null;
+      if (range) {
+        year = Number(range[1]);
+      } else {
+        const single = label.match(/(\d{4})/);
+        if (single) year = season === "spring" ? Number(single[1]) - 1 : Number(single[1]);
+      }
+      if (year === null) return null;
+      return { season, year, order: year * 3 + COMBINED_SEASONS.indexOf(season), label };
+    }
+
+    function combinedTermName(season, year) {
+      return COMBINED_SEASON_NAMES[season] + " " + year + "-" + (year + 1);
+    }
+
+    // The columns are found by their normalised name (lower case, letters and
+    // digits only), so "TestRITScore" and "Test RIT Score" are the same column.
+    function combinedIndex(row) {
+      const index = {};
+      Object.keys(row).forEach((key) => { index[normalizeKey(key)] = row[key]; });
+      return index;
+    }
+
+    function combinedText(index, name) {
+      const value = cleanString(index[name]);
+      return value && !isBlankLike(value) ? value : "";
+    }
+
+    function combinedWindowFigures(index, windowName) {
+      const prefix = normalizeKey(windowName);
+      return {
+        projected: combinedText(index, prefix + "projectedgrowth"),
+        observed: combinedText(index, prefix + "observedgrowth"),
+        observedSE: combinedText(index, prefix + "observedgrowthse"),
+        met: combinedText(index, prefix + "metprojectedgrowth"),
+        cgi: combinedText(index, prefix + "conditionalgrowthindex"),
+        cgp: combinedText(index, prefix + "conditionalgrowthpercentile")
+      };
+    }
+
+    function combinedHasGrowth(figures) {
+      return Boolean(figures.observed || figures.met || figures.cgi || figures.cgp);
+    }
+
+    // One test sitting, read once: the term, the score and where it sits.
+    function readCombinedSitting(row, position) {
+      const index = combinedIndex(row);
+      const term = parseCombinedTerm(combinedText(index, "termname") || combinedText(index, "term"));
+      const rit = cleanNumber(combinedText(index, "testritscore") || combinedText(index, "ritscore"));
+      if (!term || !isFiniteNumber(rit)) return null;
+      const testName = combinedText(index, "testname");
+      // A screener is not a Growth test, and a row that says it is not one is
+      // left out, as the file loader leaves them out.
+      if (testName && /\bscreen(ing|er)\b/i.test(testName)) return null;
+      if (/^(false|no|n|0)$/i.test(combinedText(index, "growthmeasureyn"))) return null;
+      const course = combinedText(index, "course") || combinedText(index, "measurementscale");
+      const subjectRaw = combinedText(index, "subject") || combinedText(index, "discipline");
+      return {
+        index, term, position, rit, testName, course, subjectRaw,
+        subject: subjectFromCourse(course, subjectRaw),
+        studentId: combinedText(index, "studentid"),
+        date: combinedText(index, "teststartdate") || combinedText(index, "testdate"),
+        percentile: combinedText(index, "testpercentile"),
+        se: combinedText(index, "teststandarderror"),
+        duration: combinedText(index, "testdurationminutes") || combinedText(index, "testduration")
+      };
+    }
+
+    function combinedGoals(index) {
+      const out = {};
+      for (let n = 1; n <= AREA_MAX_COLUMNS; n += 1) {
+        const rit = combinedText(index, "goal" + n + "ritscore");
+        if (!rit) continue;
+        out["areaName" + n] = combinedText(index, "goal" + n + "name");
+        out["areaRIT" + n] = rit;
+        const se = combinedText(index, "goal" + n + "stderr");
+        if (se) out["areaSE" + n] = se;
+        const range = combinedText(index, "goal" + n + "range");
+        if (range) out["areaRange" + n] = range;
+        const adjective = combinedText(index, "goal" + n + "adjective");
+        if (adjective) out["areaDescriptor" + n] = adjective;
+      }
+      return out;
+    }
+
+    function roundedSum(a, b) {
+      const total = cleanNumber(a) + cleanNumber(b);
+      return isFiniteNumber(total) ? String(Math.round(total * 100) / 100) : "";
+    }
+
+    // The rows of a combined export as the importer's own records, in the shape
+    // parseCSV returns, so everything after the read is the code that reads a
+    // file. `options.className` and `options.teacher` are the fallbacks for rows
+    // that carry no ClassName or TeacherName column of their own.
+    function parsedFromCombinedExport(sourceRows, options) {
+      const opts = options || {};
+      const sittings = [];
+      (sourceRows || []).forEach((row, position) => {
+        if (!row || typeof row !== "object") return;
+        const sitting = readCombinedSitting(row, position);
+        if (sitting && sitting.studentId) sittings.push(sitting);
+      });
+
+      // student and subject -> the sittings, one per term (the later date wins a repeat).
+      const groups = new Map();
+      sittings.forEach((sitting) => {
+        const key = sitting.studentId + "\u0001" + sitting.subject;
+        let group = groups.get(key);
+        if (!group) { group = new Map(); groups.set(key, group); }
+        const termKey = sitting.term.year + "-" + sitting.term.season;
+        const held = group.get(termKey);
+        if (!held || String(sitting.date) >= String(held.date)) group.set(termKey, sitting);
+      });
+
+      const rows = [];
+      const stats = { sittings: sittings.length, records: 0, withGrowth: 0, withProjection: 0, baselineOnly: 0 };
+      groups.forEach((byTerm) => {
+        const terms = [...byTerm.values()];
+        const current = terms.reduce((best, item) => (item.term.order > best.term.order ? item : best), terms[0]);
+        const now = current.term;
+        const record = {
+          _rowNumber: current.position + 2,
+          termTested: now.label,
+          termRostered: now.label,
+          schoolName: combinedText(current.index, "schoolname"),
+          districtName: combinedText(current.index, "districtname"),
+          teacher: combinedText(current.index, "teachername") || opts.teacher || "",
+          className: combinedText(current.index, "classname") || opts.className || "",
+          subjectRaw: current.subjectRaw,
+          course: current.course,
+          studentID: current.studentId,
+          studentFirstName: combinedText(current.index, "studentfirstname"),
+          studentLastName: combinedText(current.index, "studentlastname"),
+          studentGrade: combinedText(current.index, "grade") || combinedText(current.index, "studentgrade"),
+          testName: current.testName,
+          normsReferenceRaw: combinedText(current.index, "normsreferencedata"),
+          rapidGuessedRaw: combinedText(current.index, "rapidguessingpercentage"),
+          lexileRaw: combinedText(current.index, "lexilescore"),
+          quantileRaw: combinedText(current.index, "quantilescore")
+        };
+        Object.assign(record, combinedGoals(current.index));
+
+        let chosen = null;
+        const options = COMBINED_WINDOWS[now.season] || [];
+        for (let i = 0; i < options.length && !chosen; i += 1) {
+          const [windowName, startSeason, yearsBack] = options[i];
+          const start = byTerm.get((now.year - yearsBack) + "-" + startSeason);
+          if (!start || start === current) continue;
+          const figures = combinedWindowFigures(current.index, windowName);
+          if (!figures.projected) figures.projected = combinedWindowFigures(start.index, windowName).projected;
+          if (combinedHasGrowth(figures)) chosen = { windowName, start, figures };
+        }
+
+        if (chosen) {
+          const { start, figures } = chosen;
+          const startName = combinedTermName(start.term.season, start.term.year);
+          const endName = combinedTermName(now.season, now.year);
+          Object.assign(record, {
+            growthComparisonPeriodRaw: startName + " - " + endName,
+            testDate: start.date,
+            startRITRaw: String(start.rit),
+            startPercentileRaw: start.percentile,
+            startRITSEMRaw: start.se,
+            startTestDuration: start.duration,
+            endTestDate: current.date,
+            endRITRaw: String(current.rit),
+            endPercentileRaw: current.percentile,
+            endRITSEMRaw: current.se,
+            endTestDuration: current.duration,
+            projectedGrowthRaw: figures.projected,
+            projectedRITRaw: figures.projected ? roundedSum(start.rit, figures.projected) : "",
+            observedGrowthRaw: figures.observed,
+            observedGrowthSERaw: figures.observedSE,
+            metGrowthRaw: figures.met,
+            conditionalGrowthIndexRaw: figures.cgi,
+            conditionalGrowthPercentileRaw: figures.cgp
+          });
+          stats.withGrowth += 1;
+        } else {
+          const windowName = COMBINED_PROJECTION_WINDOW[now.season];
+          const projected = windowName ? combinedWindowFigures(current.index, windowName).projected : "";
+          if (projected) {
+            // The test sits in the Start columns, with the window it looks
+            // ahead to named, as a projection export has it.
+            Object.assign(record, {
+              growthComparisonPeriodRaw: combinedTermName(now.season, now.year) + " - " + combinedTermName("spring", now.year),
+              testDate: current.date,
+              startRITRaw: String(current.rit),
+              startPercentileRaw: current.percentile,
+              startRITSEMRaw: current.se,
+              startTestDuration: current.duration,
+              projectedGrowthRaw: projected,
+              projectedRITRaw: roundedSum(current.rit, projected)
+            });
+            stats.withProjection += 1;
+          } else {
+            Object.assign(record, {
+              endTestDate: current.date,
+              endRITRaw: String(current.rit),
+              endPercentileRaw: current.percentile,
+              endRITSEMRaw: current.se,
+              endTestDuration: current.duration
+            });
+            stats.baselineOnly += 1;
+          }
+        }
+        // Empty cells are left off, as parseCSV leaves nothing for a blank.
+        Object.keys(record).forEach((key) => { if (record[key] === "") delete record[key]; });
+        rows.push(record);
+        stats.records += 1;
+      });
+
+      const headers = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => key !== "_rowNumber");
+      return {
+        parsed: {
+          rows, headers, rawHeaders: headers.slice(), delimiter: ",", totalLines: rows.length + 1,
+          skippedRows: Math.max(0, (sourceRows || []).length - sittings.length), raggedRows: 0,
+          duplicateHeaders: [], suppressedCells: 0
+        },
+        stats
+      };
+    }
+
+    // The way a page that hosts this one hands records in without a file.
+    //
+    //   window.TeacherMapHost.load({
+    //     rows,                 // the combined export's rows, as objects keyed by column name
+    //     sourceName,           // what the File box shows (default "Combined export")
+    //     className, teacher,   // used for rows with no ClassName / TeacherName of their own
+    //     heading, note         // optional text for the upload panel and the status line
+    //   });
+    //
+    // Open the page with "#host" after its address and it waits for that call
+    // instead of offering a file box, a sample and the getting-started panel.
+    // Nothing here reads or writes the network, storage or a file.
+    function enterHostMode(heading) {
+      document.documentElement.classList.add("host-managed");
+      const title = document.getElementById("uploadTitle");
+      if (heading && title) title.textContent = String(heading);
+    }
+
+    const TeacherMapHost = {
+      load(options) {
+        const opts = options || {};
+        enterHostMode(opts.heading);
+        const sourceRows = Array.isArray(opts.rows) ? opts.rows : [];
+        const { parsed, stats } = parsedFromCombinedExport(sourceRows, opts);
+        if (!parsed.rows.length) {
+          resetToEmpty("");
+          setStatus(opts.emptyNote || "No MAP results were found to show.", false);
+          return { ok: false, records: 0, stats };
+        }
+        loadCSVFiles([{ name: opts.sourceName || "Combined export", parsed }], 0);
+        if (opts.note) setStatus(String(opts.note), false);
+        return { ok: true, records: state.allRows.length, stats };
+      },
+      // For a host that has nothing to show: say so instead of the file box.
+      empty(message) {
+        enterHostMode();
+        resetToEmpty("");
+        setStatus(String(message || "No MAP results were found to show."), false);
+      },
+      waiting(message) {
+        enterHostMode();
+        setStatus(String(message || "Waiting for data."), false);
+      }
+    };
+    window.TeacherMapHost = TeacherMapHost;
+    if (/^#host\b/.test(window.location.hash)) {
+      document.documentElement.classList.add("host-managed");
     }
   </script>
 </body>

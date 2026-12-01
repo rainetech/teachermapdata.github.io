@@ -8,9 +8,35 @@ Nothing is uploaded and the page makes no network requests.
 
 - `index.html` is the whole dashboard.
 - `guide/` builds the PDF user guide from the page itself.
-- `build/check-planner.mjs` and `build/check-imports.mjs` are the browser
-  checks (Playwright). Run them after any change; `TARGET=path/to/page.html`
+- `build/check-planner.mjs`, `build/check-imports.mjs` and `build/check-host.mjs`
+  are the browser checks (Playwright). Run them after any change; `TARGET=path/to/page.html`
   runs them against another build of the page.
+
+## Handing in records from another page
+
+A page that embeds this one can hand it NWEA's combined export, one row per
+student per test sitting, without a file. Open the dashboard with `#host` after
+its address and it offers no file box, sample or getting-started panel, then:
+
+```js
+window.TeacherMapHost.load({
+  rows,          // the combined export's rows, as objects keyed by column name
+  sourceName,    // what the File box shows (default "Combined export")
+  className,     // used for rows with no ClassName column of their own
+  teacher,       // used for rows with no TeacherName column of their own
+  heading, note  // optional text for the upload panel and the status line
+});
+window.TeacherMapHost.waiting("Loading...");   // say so while the rows are on their way
+window.TeacherMapHost.empty("Nothing to show"); // say so when there are none
+```
+
+Per student and subject, the latest term is the current test. Its growth
+window is the one that ends there and whose start term the student also sat:
+Fall first (Fall to Winter, Fall to Spring, Fall to Fall), then Winter, then the
+same season a year back; a window with no growth figures is passed over. A
+student with no window keeps NWEA's projection to the end of the year, and the
+`Goal1Name` / `Goal1RitScore` columns become the instructional areas. Rows are
+read in the browser: the hook reads and writes no file, storage or network.
 
 ## Licence and credit
 
