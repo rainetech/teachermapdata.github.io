@@ -428,7 +428,7 @@ console.log("Goal sheets");
   const pdf = await sheetPage.pdf({ preferCSSPageSize: true, printBackground: true });
   const pdfPages = (pdf.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length;
   await sheetPage.close();
-  check(sheets.sheets === 12 && pdfPages === 12, "each of the 6 students' goal sheets prints as exactly two pages (" + pdfPages + " pages, " + sheets.sheets + " sheets)");
+  check(sheets.sheets === 12 && pdfPages === 12, "each of the 6 students' goal sheets, with Mathematics and Reading, prints as two pages (" + pdfPages + " pages, " + sheets.sheets + " sheets)");
   check(sheets.lines === 12 && /(At my grade level|Grade\s\d level|Kindergarten level)/.test(sheets.text) && /Typical score in the (fall|winter|spring): /.test(sheets.text) && !/About Grade/.test(sheets.text),
     "every subject on the goal sheet says what grade level the score has reached on the US norms (" + sheets.lines + " lines)");
   // Safari lays a printed page out 1.25 times as wide as the paper is in
@@ -451,13 +451,15 @@ console.log("Goal sheets");
     check(Math.abs(widths.body - 793.7) < 1 && Math.abs(widths.sheet - 793.7) < 1 && widths.scroll >= 793,
       "the goal sheets stay A4 wide in a narrower print window, so Safari prints them at true size (body " + widths.body.toFixed(0) + "px, sheet " + widths.sheet.toFixed(0) + "px, scroll " + widths.scroll + "px)");
   }
-  // Two pages per student is a hard limit (front and back of one sheet of
-  // paper): however many subjects or areas a student has, and however long
-  // the name, the printed file must come out at exactly two pages each.
+  // A sheet showing one subject, or Reading and Language together, is one
+  // page; any other mix is two, the data and then the plan. Two is a hard
+  // limit (front and back of one sheet of paper):
+  // however many subjects or areas a student has, and however long the name,
+  // the printed file never runs to a third page.
   const printedPages = async (shape) => {
     const printed = await page.evaluate((shape) => {
       const saved = state.filteredRows;
-      const savedFit = window.fitGoalSheets;
+      const savedFit = window.measureGoalSheets;
       const base = saved.filter((row) => row.goals || row.forwardProjection);
       const rows = saved.slice();
       const extra = { five: 3, eight: 6, twelve: 10 }[shape.subjects] || 0;
@@ -467,14 +469,16 @@ console.log("Goal sheets");
         row.hasInstructionalAreas = true;
         row.instructionalAreas = Array.from({ length: 8 }, (_, i) => ({ name: "Operations and Algebraic Thinking strand " + (i + 1), rit: row.currentRIT + (i % 3) * 4 - 4, delta: (i % 3) * 4 - 4 - (i === 0 ? 6 : 0) }));
       });
+      if (shape.single) { const keep = rows[0].subject; for (let i = rows.length - 1; i >= 0; i--) if (rows[i].subject !== keep) rows.splice(i, 1); }
+      if (shape.english) rows.forEach((row, i) => { rows[i] = Object.assign({}, row, { subject: /math/i.test(row.subject) ? "Language" : row.subject === "Language" ? "Language" : "Reading" }); });
       if (shape.name) rows.forEach((row) => { row.studentName = "Abdulrahman Mohammed Al Nahyan Al Mazrouei Bin Khalifa Al Qubaisi Al Hamed"; });
-      if (shape.noFit) window.fitGoalSheets = (html) => html;
+      if (shape.noFit) window.measureGoalSheets = () => null;
       if (shape.noMeasure) { const create = document.createElement.bind(document); document.createElement = (tag, ...rest) => { if (String(tag).toLowerCase() === "iframe") throw new Error("blocked"); return create(tag, ...rest); }; }
       state.filteredRows = rows;
       window.__sheets = "";
       const open = window.open;
       window.open = () => ({ document: { open() { }, write(text) { window.__sheets += text; }, close() { } }, focus() { }, print() { } });
-      try { printGoalSheets(); } finally { window.open = open; state.filteredRows = saved; window.fitGoalSheets = savedFit; }
+      try { printGoalSheets(); } finally { window.open = open; state.filteredRows = saved; window.measureGoalSheets = savedFit; }
       return { html: window.__sheets, students: new Set(rows.filter((row) => row.goals || row.forwardProjection).map((row) => studentKey(row))).size };
     }, shape);
     if (shape.noMeasure) await page.reload();
@@ -491,6 +495,14 @@ console.log("Goal sheets");
     await view.close();
     return { pages: (out.toString("latin1").match(/\/Type\s*\/Page[^s]/g) || []).length, students: printed.students, lowest: inked };
   };
+  const plain = await printedPages({});
+  check(plain.pages === plain.students * 2, "a sheet with Mathematics and Reading prints as two pages, the data and then the plan (" + plain.pages + " pages for " + plain.students + " students)");
+  const single = await printedPages({ single: true });
+  check(single.pages === single.students, "filtered to one subject, every sheet is one page (" + single.pages + " pages for " + single.students + " students)");
+  check(single.lowest <= 294.5, "  and nothing on it runs past the page (lowest content at " + single.lowest.toFixed(0) + " mm of 297)");
+  const english = await printedPages({ english: true });
+  check(english.pages === english.students, "Reading and Language together, English, is one page (" + english.pages + " pages for " + english.students + " students)");
+  check(english.lowest <= 294.5, "  and nothing on it runs past the page (lowest content at " + english.lowest.toFixed(0) + " mm of 297)");
   const stress = [
     ["5 subjects", { subjects: "five" }],
     ["8 subjects", { subjects: "eight" }],
@@ -501,12 +513,14 @@ console.log("Goal sheets");
   ];
   for (const [label, shape] of stress) {
     const result = await printedPages(shape);
-    check(result.pages === result.students * 2, "goal sheets with " + label + " print as exactly two pages per student (" + result.pages + " pages for " + result.students + " students)");
+    check(result.pages >= result.students && result.pages <= result.students * 2, "goal sheets with " + label + " print as one or two pages per student, never more (" + result.pages + " pages for " + result.students + " students)");
     check(result.lowest <= 294.5, "  and nothing on any of them runs past the page (lowest content at " + result.lowest.toFixed(0) + " mm of 297)");
   }
   // The page-size box alone must hold the limit even if nothing was shrunk.
   const unfitted = await printedPages({ subjects: "twelve", areas: true, name: true, noFit: true });
-  check(unfitted.pages === unfitted.students * 2, "even with no shrinking at all, the page box keeps it to two pages per student (" + unfitted.pages + " pages for " + unfitted.students + " students)");
+  check(unfitted.pages <= unfitted.students * 2, "even with no measuring and no shrinking, the page box keeps it to two pages per student at most (" + unfitted.pages + " pages for " + unfitted.students + " students)");
+  const crowded = await printedPages({ subjects: "eight" });
+  check(crowded.pages === crowded.students * 2, "a student with 8 subjects gets the two-page sheet, not one page shrunk past reading (" + crowded.pages + " pages for " + crowded.students + " students)");
   // Grade level on the goal sheet is strict: the highest grade whose typical
   // score in that season the score has reached, with no "about" and no
   // allowance. A Grade 5 child under the typical Grade 5 score is placed in

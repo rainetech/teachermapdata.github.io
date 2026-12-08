@@ -74,6 +74,29 @@ if (FIXTURES.length) await page.setInputFiles("#csvInput", FIXTURES);
 else await page.click("#sampleBtn");
 await page.waitForTimeout(2500);
 
+// The class filter takes more than one class, like the subject filter.
+if (!FIXTURES.length) {
+  console.log("Class filter");
+  const classes = await page.evaluate(() => [...new Set(state.allRows.map((row) => row.className))].sort());
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.click("#classFilterBtn");
+  await page.check("#classFilterMenu input[value='" + classes[0] + "']");
+  await page.waitForTimeout(300);
+  const one = await page.evaluate(() => ({ label: document.getElementById("classFilterBtn").textContent, classes: [...new Set(state.filteredRows.map((row) => row.className))] }));
+  check(one.label === classes[0] && one.classes.join() === classes[0], "ticking one class shows that class only (" + one.label + ")");
+  // A click, not check(): ticking the last class turns the list back to All Classes, which check() would read as a failed tick and click again.
+  await page.click("#classFilterMenu input[value='" + classes[1] + "']");
+  await page.waitForTimeout(300);
+  const two = await page.evaluate(() => ({ label: document.getElementById("classFilterBtn").textContent, rows: state.filteredRows.length, all: state.allRows.length }));
+  check(classes.length > 2 ? two.label === classes[0] + " + " + classes[1] : two.label === "All Classes" && two.rows === two.all, "ticking a second class adds it, and every class ticked is the same as All Classes (" + two.label + ")");
+  await page.click("#subjectFilterBtn");
+  check(await page.evaluate(() => document.getElementById("classFilterMenu").hidden && !document.getElementById("subjectFilterMenu").hidden), "opening the subject list closes the class list");
+  await page.keyboard.press("Escape");
+  await page.click("#resetFiltersBtn");
+  await page.waitForTimeout(300);
+  check(await page.evaluate(() => document.getElementById("classFilterBtn").textContent === "All Classes" && state.filteredRows.length === state.allRows.length), "Reset clears the class ticks");
+}
+
 console.log("Room");
 await page.click("#plannerLaunch");
 await page.waitForTimeout(500);

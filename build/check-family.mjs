@@ -595,8 +595,8 @@ const sheetsOf = (page) => page.evaluate(() => {
 {
   const { page, context, errors } = await dashboard("https://dash.test");
   const result = await sheetsOf(page);
-  check(result.plans === 3 && result.qrs === 3 && result.withFamily === 3, "each of three students gets one QR code on the plan page, and only one, for all their subjects (" + result.qrs + " codes)");
-  check(result.sheets === 6, "and every student's goal sheet is still exactly two pages (" + result.sheets + " pages for 3 students)");
+  check(result.plans === 3 && result.qrs === 3 && result.withFamily === 3, "each of three students gets one QR code on their sheet, and only one, for all their subjects (" + result.qrs + " codes)");
+  check(result.sheets === 6, "and every student's goal sheet, with Mathematics and Reading, is two pages (" + result.sheets + " pages for 3 students)");
   check(result.minFit >= 0.86, "the page was not squeezed to fit it (smallest scale " + result.minFit + ")");
   const links = await page.evaluate(() => {
     const keys = [...new Set(state.filteredRows.map((row) => studentKey(row)))];
@@ -636,7 +636,7 @@ const sheetsOf = (page) => page.evaluate(() => {
       return {
         label: document.getElementById("subjectFilterBtn").textContent,
         inView: [...new Set(state.filteredRows.map((row) => row.subject))].sort().join(),
-        onSheets: ["Mathematics", "Reading"].filter((subject) => [...doc.querySelectorAll(".gs-targets li")].some((line) => line.textContent.includes(subject))).join(),
+        onSheets: ["Mathematics", "Reading"].filter((subject) => [...doc.querySelectorAll(".gs-subject h3")].some((line) => line.textContent.includes(subject))).join(),
         inCSV: ["Mathematics", "Reading"].filter((subject) => csv.includes(subject)).join(),
         inLink: FamilyCore.decode(familyLinkFor(rows).split("#")[1]).subjects.map((subject) => subject.subject).join()
       };

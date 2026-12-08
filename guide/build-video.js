@@ -132,7 +132,11 @@ async function main() {
       const open = window.open;
       let html = "";
       window.open = () => ({ document: { open() {}, write(text) { html += text; }, close() {} }, focus() {}, print() {} });
+      // One subject, so the picture is the one-page sheet with the family code on it.
+      const shown = state.filteredRows;
+      state.filteredRows = shown.filter((row) => row.subject === shown[0].subject);
       printGoalSheets();
+      state.filteredRows = shown;
       window.open = open;
       const first = studentKey(state.filteredRows[0]);
       const rows = latestSubjectRecords(state.filteredRows.filter((row) => studentKey(row) === first)).map((entry) => entry.current);
@@ -144,8 +148,7 @@ async function main() {
     await paper.waitForTimeout(250);
     const pages = await paper.$$(".sheet");
     const data = async (buffer) => "data:image/jpeg;base64," + buffer.toString("base64");
-    if (pages[0]) still.goalData = await data(await pages[0].screenshot({ type: "jpeg", quality: 84 }));
-    if (pages[1]) still.goalPlan = await data(await pages[1].screenshot({ type: "jpeg", quality: 84 }));
+    if (pages[0]) still.goalSheet = await data(await pages[0].screenshot({ type: "jpeg", quality: 84 }));
     await context.close();
     if (sheet.link && familyHTML) {
       const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
@@ -262,12 +265,12 @@ async function main() {
   await page.evaluate(() => window.tour.point("#printGoalsBtn"));
   await say("Press <em>Print Goal Sheets</em>.", -600);
   await ring("");
-  if (still.goalData && still.goalPlan) {
-    await page.evaluate((images) => window.tour.show(images), [{ src: still.goalData }, { src: still.goalPlan }]);
-    await say("Two pages for each student: their scores, targets and the areas inside each subject, then a plan they write themselves.");
+  if (still.goalSheet) {
+    await page.evaluate((images) => window.tour.show(images), [{ src: still.goalSheet }]);
+    await say("Filtered to one subject, it is one page per student: their score, target and the areas inside the subject, then a plan they write themselves.");
     if (still.family) {
-      await page.evaluate((images) => window.tour.show(images), [{ src: still.goalPlan }, { src: still.family, phone: true }]);
-      await say("The code on page two is for the family. They scan it with a phone camera.");
+      await page.evaluate((images) => window.tour.show(images), [{ src: still.goalSheet }, { src: still.family, phone: true }]);
+      await say("The code under the signatures is for the family. They scan it with a phone camera.");
       await say("It opens their child's results in plain language, in English and Arabic, with practice booklets. No app, no login.");
     }
     await page.evaluate(() => window.tour.show(null));

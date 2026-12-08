@@ -174,7 +174,11 @@ async function main() {
       const open = window.open;
       let html = "";
       window.open = () => ({ document: { open() {}, write(text) { html += text; }, close() {} }, focus() {}, print() {} });
+      // One subject, so the picture is the one-page sheet with the family code on it.
+      const shown = state.filteredRows;
+      state.filteredRows = shown.filter((row) => row.subject === shown[0].subject);
       printGoalSheets();
+      state.filteredRows = shown;
       window.open = open;
       const first = studentKey(state.filteredRows[0]);
       const rows = latestSubjectRecords(state.filteredRows.filter((row) => studentKey(row) === first)).map((entry) => entry.current);
@@ -187,8 +191,7 @@ async function main() {
       await paper.waitForTimeout(250);
       const pages = await paper.$$(".sheet");
       const snap = async (node) => (node ? { src: "data:image/jpeg;base64," + (await node.screenshot({ type: "jpeg", quality: 82 })).toString("base64") } : null);
-      pictures.goalData = await snap(pages[0]);
-      pictures.goalPlan = await snap(pages[1]);
+      pictures.goalSheet = await snap(pages[0]);
     }
     if (sheet.link) {
       const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, reducedMotion: "reduce", colorScheme: "light" });
@@ -312,8 +315,8 @@ function buildHTML(data, pictures, baselineTitles) {
     finderRow("Know who needs support first, and why", ["sec-priority"], "Each student is listed with the reason."),
     finderRow("Know what to do about it this week", ["sec-actions"], "Moves to make, with the students named."),
     finderRow("See who grew and who did not", ["sec-growth"], "Needs a file with two test windows."),
-    finderRow("Set a target with each student", ["sec-goals"], "Press <em>Print Goal Sheets</em>: two pages a student."),
-    finderRow("Give a family their child's results", ["sec-goals"], "The code on page two of each goal sheet opens a page for the family.", "7"),
+    finderRow("Set a target with each student", ["sec-goals"], "Press <em>Print Goal Sheets</em>: one page a student for one subject, or for Reading and Language."),
+    finderRow("Give a family their child's results", ["sec-goals"], "The code under the signatures on each goal sheet opens a page for the family.", "7"),
     finderRow("Group the class, or seat the room", ["sec-grouping", "sec-tables"], "Groups by need, then a room plan drawn to scale."),
     finderRow("See which part of a subject to teach next", ["sec-strands"], "Needs a Class Profile export as well."),
     finderRow("Celebrate what went well", ["sec-celebration", "sec-posters"], "Names for you; class figures only for the wall."),
@@ -442,7 +445,7 @@ function buildHTML(data, pictures, baselineTitles) {
     </li>
     <li>
       <h3>Print what you need <span class="time">2 minutes</span></h3>
-      <p>In ${where("sec-goals")}, press <em>Print Goal Sheets</em> for a two-page sheet for every student: their scores and targets, then a plan they fill in. ${pictures.goalPlan ? "Page two carries a code that opens a page of results for the family (chapter 7). " : ""}${where("sec-posters")} gives you class posters for the wall, with no names on them.</p>
+      <p>In ${where("sec-goals")}, press <em>Print Goal Sheets</em> for a sheet for every student: their scores and targets, then a plan they fill in. Filtered to one subject, or to Reading and Language, it is one page each. ${pictures.goalSheet ? "At the foot is a code that opens a page of results for the family (chapter 7). " : ""}${where("sec-posters")} gives you class posters for the wall, with no names on them.</p>
     </li>
   </ol>
   <div class="callout good">
@@ -470,7 +473,7 @@ function buildHTML(data, pictures, baselineTitles) {
     <li><strong>Read ${escapeHTML(sectionName("sec-quality"))}</strong> so nothing surprises you later: who has no score, whose test was very short.</li>
     <li><strong>Read the ${escapeHTML(sectionName("sec-briefing") || "Briefing")}</strong>, then the Starting Point section: where the class begins the year.</li>
     <li><strong>Open the support list</strong> (${escapeHTML(sectionName("sec-priority"))} becomes the Start-of-Year Support List) and decide who you will see first.</li>
-    <li><strong>Print the goal sheets</strong> from ${escapeHTML(sectionName("sec-goals"))}. Each student writes their own goal on page two. Send the sheet home: the family code is on it.</li>
+    <li><strong>Print the goal sheets</strong> from ${escapeHTML(sectionName("sec-goals"))}. Each student writes their own goal on it. Send the sheet home: the family code is on it.</li>
     <li><strong>Seat the room</strong> with ${escapeHTML(sectionName("sec-tables"))} if you group by data.</li>
   </ul>
   <h3>Mid-year and end of year: two test windows</h3>
@@ -565,7 +568,7 @@ function buildHTML(data, pictures, baselineTitles) {
   </ul>
   <h3>Filters</h3>
   ${figure(pictures.filters, "The filter bar. On a tall screen it stays at the top of the page as you scroll; on a laptop screen it scrolls away, and the Filters chip in the Jump to bar leads back to it.")}
-  <p>Every section, card, poster and export follows the filters. Search by student name or ID; narrow to a class, or to one or more subjects: the <em>Subject</em> filter is a list of tick-boxes, so you can tick Reading and Language together and the page, the goal sheets and every export carry those two and nothing else; <em>More filters</em> adds teacher, grade, band, met growth, planning group, gap status and tier, and a switch between the subject lens and the class lens for the overview cards. When the export marks a test as not valid, a tick box lets you put those records back. <em>Reset</em> clears everything.</p>
+  <p>Every section, card, poster and export follows the filters. Search by student name or ID; narrow to one or more classes and one or more subjects: the <em>Class</em> and <em>Subject</em> filters are lists of tick-boxes, so you can tick four classes and Reading and Language together, and the page, the goal sheets and every export carry those and nothing else; <em>More filters</em> adds teacher, grade, band, met growth, planning group, gap status and tier, and a switch between the subject lens and the class lens for the overview cards. When the export marks a test as not valid, a tick box lets you put those records back. <em>Reset</em> clears everything.</p>
   <p>The quick-question chips at the top jump straight to the section that answers them, and the <em>Jump to</em> bar lists every section the file makes available. It stays pinned at the top of the screen as you scroll, so any section is one click away, and it marks the section you are reading. On a laptop screen the filters scroll away and the bar keeps a <em>Filters</em> chip that shows how many are set and takes you back to them.</p>
 </div>
 
@@ -623,13 +626,15 @@ function buildHTML(data, pictures, baselineTitles) {
   </ul>
   <h3>Printing</h3>
   <ul>
-    <li><strong>Goal sheets</strong> - two pages per student, from <em>Print Goal Sheets</em> in Growth Goals. They print back to back on one sheet of paper.
+    <li><strong>Goal sheets</strong> - from <em>Print Goal Sheets</em> in Growth Goals. One page per student when the sheet shows one subject, or Reading and Language together; two pages, printed back to back, for any other mix.
       <ul class="sub">
-        <li><strong>Page one is the data.</strong> Where the student is now in each subject, their next step, and the instructional areas inside each subject.</li>
-        <li><strong>The grade level on page one</strong> is the highest grade whose typical score, in that season on the US norms, the score has reached, with the typical scores it rests on printed beside it. A Grade 5 student one point under the typical Grade 5 fall score is placed in Grade 4. A student who has reached the typical score for their own grade or higher simply reads \u201cAt my grade level\u201d.</li>
-        <li><strong>Page two is the student's to fill in.</strong> The same targets in one line each, the part of each subject to work on first, and ruled space for the goal they set, what they will do about it and how you will help, with a line for both signatures and the date. When the dashboard is opened from its web address, page two also carries the code for the family (chapter 7).</li>
+        <li><strong>One page for one subject.</strong> Filter to the subject you teach (or tick Reading and Language for English) and each student gets one page: the data at the top, their plan underneath. This halves the printing.</li>
+        <li><strong>The data comes first.</strong> Where the student is now in each subject, their next step, and the instructional areas inside each subject.</li>
+        <li><strong>The grade level</strong> is the highest grade whose typical score, in that season on the US norms, the score has reached, with the typical scores it rests on printed beside it. A Grade 5 student one point under the typical Grade 5 fall score is placed in Grade 4. A student who has reached the typical score for their own grade or higher simply reads \u201cAt my grade level\u201d.</li>
+        <li><strong>Then the part that is the student's to fill in.</strong> The part of each subject to work on first, and ruled space for the goal they set, what they will do about it and how you will help, with a line for both signatures and the date. When the dashboard is opened from its web address, the sheet also carries the code for the family (chapter 7).</li>
         <li><strong>The explanations are kept short.</strong> A one-line note says what US norms are, and that every student has a next target whatever their level.</li>
-        <li><strong>Two pages is a firm limit.</strong> A student with many subjects or areas gets a slightly smaller print, never a third page. A student with more than eight subjects has the first eight printed, and the page tells you when that happens.</li>
+        <li><strong>Never a third page.</strong> A one-subject sheet that would print too small to read on one page gets two instead, and a two-page sheet shrinks a little rather than run on. A student with more than eight subjects has the first eight printed, and the page tells you when that happens.</li>
+        <li><strong>A whole department at once.</strong> Up to 600 students print in one go; filter to fewer classes for more.</li>
       </ul>
     </li>
     <li><strong>The action plan</strong> - the Action Board as a printable list of moves with the students named.</li>
@@ -661,11 +666,11 @@ function buildHTML(data, pictures, baselineTitles) {
     <li>Open the dashboard <strong>from its web address</strong>, not from a copy saved on your computer. The code is only printed from the hosted page.</li>
     <li>Load your file and filter to the class.</li>
     <li>In ${where("sec-goals")}, press <em>Print Goal Sheets</em>.</li>
-    <li>Page two of each student's sheet has the code, under the signatures. Send the sheet home, or hand it over at a conference.</li>
+    <li>The code is under the signatures, at the foot of the student's plan. Send the sheet home, or hand it over at a conference.</li>
   </ol>
   <div class="side">
-    ${figure(pictures.goalData, "Page one: the student's scores and next steps.")}
-    ${figure(pictures.goalPlan, "Page two: the plan the student writes, and the code for the family.")}
+    ${figure(pictures.goalSheet, "One student's sheet, filtered to one subject: scores and next step, the plan the student writes, and the code for the family.")}
+    <div><p>Filtered to one subject, or to Reading and Language, everything is on one side of one sheet of paper, so a class of 30 is 30 sheets.</p><p>With any other mix of subjects the sheet is two pages: the data, then the plan, with the code on the second page.</p></div>
   </div>
   <div class="say">
     <h4>What to say to a parent</h4>

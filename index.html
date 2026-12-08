@@ -5607,8 +5607,11 @@
           </div>
         </div>
         <div class="field">
-          <label for="classFilter">Class</label>
-          <select id="classFilter"></select>
+          <label id="classFilterLabel" for="classFilterBtn">Class</label>
+          <div class="multi-select" id="classFilter">
+            <button class="multi-select-btn" id="classFilterBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="classFilterMenu">All Classes</button>
+            <div class="multi-select-menu" id="classFilterMenu" role="group" aria-labelledby="classFilterLabel" hidden></div>
+          </div>
         </div>
         <button class="btn ghost filter-more" id="moreFiltersBtn" type="button" aria-expanded="false" aria-controls="moreFilters">More filters</button>
         <button class="btn" id="resetFiltersBtn" type="button">Reset</button>
@@ -7006,7 +7009,7 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
         "spotlightBackdrop", "spotlight", "spotlightBody", "spotlightClose",
         "spotlightCopyBtn", "spotlightPrintBtn",
         "csvInput", "sampleBtn", "changeFileBtn", "recordCount", "studentCount", "fileName", "statusLine",
-        "searchInput", "subjectFilter", "subjectFilterBtn", "subjectFilterMenu", "dashboardLensSelect", "teacherFilter", "classFilter", "gradeFilter",
+        "searchInput", "subjectFilter", "subjectFilterBtn", "subjectFilterMenu", "dashboardLensSelect", "teacherFilter", "classFilter", "classFilterBtn", "classFilterMenu", "gradeFilter",
         "bandFilter", "metFilter", "groupFilter", "gapFilter", "resetFiltersBtn",
         "invalidToggleWrap", "includeInvalidTests", "includeInvalidLabel",
         "moreFiltersBtn", "moreFilters", "filterActive",
@@ -7032,10 +7035,11 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
       els.csvInput.addEventListener("change", handleFileUpload);
       els.sampleBtn.addEventListener("click", loadSample);
       [
-        els.dashboardLensSelect, els.teacherFilter, els.classFilter, els.gradeFilter,
+        els.dashboardLensSelect, els.teacherFilter, els.gradeFilter,
         els.bandFilter, els.metFilter, els.groupFilter, els.gapFilter, els.tierFilter
       ].filter(Boolean).forEach((control) => control.addEventListener("input", renderAll));
-      bindSubjectFilter();
+      bindMultiFilter(subjectFilter);
+      bindMultiFilter(classFilter);
       // Typing in a large file should not re-render on every keystroke.
       els.searchInput.addEventListener("input", debounce(renderAll, 180));
       [els.groupSizeInput, els.groupStrategySelect, els.groupScoreSelect].forEach((control) => control.addEventListener("input", () => {
@@ -9730,9 +9734,9 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
 
     function populateFilters() {
       const current = getFilters();
-      setSubjectOptions(unique([...SUBJECTS, ...state.allRows.map((row) => row.subject)]));
+      setMultiOptions(subjectFilter, unique([...SUBJECTS, ...state.allRows.map((row) => row.subject)]));
       setOptions(els.teacherFilter, ["", ...unique(state.allRows.map((row) => row.teacher))], "All Teachers", current.teacher);
-      setOptions(els.classFilter, ["", ...unique(state.allRows.map((row) => row.className))], "All Classes", current.className);
+      setMultiOptions(classFilter, unique(state.allRows.map((row) => row.className)));
       setOptions(els.gradeFilter, ["", ...unique(state.allRows.map((row) => row.studentGrade))], "All Grades", current.grade);
       setOptions(els.bandFilter, ["", ...unique(["Red", "Orange", "Yellow", "Green", "Blue", "Missing", ...state.allRows.map((row) => (isBaselineMode() ? row.currentBand : row.endBand).name)])], "All Bands", current.band);
       setOptions(els.groupFilter, ["", ...unique(state.allRows.map((row) => planningGroup(row)))], "All Groups", current.group);
@@ -9752,100 +9756,120 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
       return [...new Set(values.filter((value) => cleanString(value) !== ""))].sort(naturalCompare);
     }
 
-    // ---- The subject filter: any number of subjects at once ----------------
+    // ---- Filters that take any number of values: subject and class ---------
     // A teacher who has Reading and Language wants both on the page, on the
-    // goal sheets and in every export, and nothing else. No tick means every
-    // subject, and so does every tick: there is one way to say "all".
-    const subjectFilter = { options: [], chosen: [] };
+    // goal sheets and in every export, and nothing else; a coordinator wants
+    // the four classes of one grade. No tick means every value, and so does
+    // every tick: there is one way to say "all".
+    function makeMultiFilter(key, allLabel, noun, allTitle) {
+      return { key, allLabel, noun, allTitle, options: [], chosen: [], root: null, btn: null, menu: null };
+    }
+    const subjectFilter = makeMultiFilter("subject", "All Subjects", "subjects",
+      "Every subject. Tick one or more to narrow the page, the goal sheets and the exports.");
+    const classFilter = makeMultiFilter("class", "All Classes", "classes",
+      "Every class. Tick one or more to narrow the page, the goal sheets and the exports.");
 
-    function chosenSubjects() {
-      return subjectFilter.chosen.filter((subject) => subjectFilter.options.includes(subject));
+    function chosenOf(filter) {
+      return filter.chosen.filter((value) => filter.options.includes(value));
+    }
+    function chosenSubjects() { return chosenOf(subjectFilter); }
+    function chosenClasses() { return chosenOf(classFilter); }
+
+    function multiFilterLabel(filter) {
+      const chosen = chosenOf(filter);
+      if (!chosen.length) return filter.allLabel;
+      return chosen.length <= 2 ? chosen.join(" + ") : formatInteger(chosen.length) + " " + filter.noun;
     }
 
-    function subjectFilterLabel() {
-      const chosen = chosenSubjects();
-      if (!chosen.length) return "All Subjects";
-      return chosen.length <= 2 ? chosen.join(" + ") : formatInteger(chosen.length) + " subjects";
-    }
-
-    function renderSubjectFilter() {
-      if (!els.subjectFilterMenu || !els.subjectFilterBtn) return;
-      const chosen = chosenSubjects();
-      els.subjectFilterBtn.textContent = subjectFilterLabel();
-      els.subjectFilterBtn.classList.toggle("is-set", chosen.length > 0);
-      els.subjectFilterBtn.title = chosen.length ? chosen.join(", ") : "Every subject. Tick one or more to narrow the page, the goal sheets and the exports.";
-      els.subjectFilterMenu.innerHTML =
-        '<label class="multi-select-all"><input type="checkbox" data-subject-all' + (chosen.length ? "" : " checked") + "> All Subjects</label>" +
-        subjectFilter.options.map((subject) =>
-          '<label><input type="checkbox" value="' + escapeAttr(subject) + '"' + (chosen.includes(subject) ? " checked" : "") + "> " + escapeHTML(subject) + "</label>").join("") +
+    function renderMultiFilter(filter) {
+      if (!filter.menu || !filter.btn) return;
+      const chosen = chosenOf(filter);
+      filter.btn.textContent = multiFilterLabel(filter);
+      filter.btn.classList.toggle("is-set", chosen.length > 0);
+      filter.btn.title = chosen.length ? chosen.join(", ") : filter.allTitle;
+      filter.menu.innerHTML =
+        '<label class="multi-select-all"><input type="checkbox" data-' + filter.key + '-all' + (chosen.length ? "" : " checked") + "> " + escapeHTML(filter.allLabel) + "</label>" +
+        filter.options.map((value) =>
+          '<label><input type="checkbox" value="' + escapeAttr(value) + '"' + (chosen.includes(value) ? " checked" : "") + "> " + escapeHTML(value) + "</label>").join("") +
         '<div class="multi-select-hint">Tick more than one to see them together.</div>';
     }
 
-    function setSubjectOptions(values) {
-      subjectFilter.options = values.slice();
-      subjectFilter.chosen = chosenSubjects();
-      renderSubjectFilter();
+    function setMultiOptions(filter, values) {
+      filter.options = values.slice();
+      filter.chosen = chosenOf(filter);
+      renderMultiFilter(filter);
     }
 
-    function setChosenSubjects(subjects) {
-      const wanted = subjectFilter.options.filter((subject) => subjects.includes(subject));
-      subjectFilter.chosen = wanted.length === subjectFilter.options.length ? [] : wanted;
-      renderSubjectFilter();
+    function setChosen(filter, values) {
+      const wanted = filter.options.filter((value) => values.includes(value));
+      filter.chosen = wanted.length === filter.options.length ? [] : wanted;
+      renderMultiFilter(filter);
     }
+    function setChosenSubjects(subjects) { setChosen(subjectFilter, subjects); }
+    function setChosenClasses(classes) { setChosen(classFilter, classes); }
 
-    function placeSubjectMenu() {
-      const box = els.subjectFilterBtn.getBoundingClientRect();
-      const menu = els.subjectFilterMenu;
+    function placeMultiMenu(filter) {
+      const box = filter.btn.getBoundingClientRect();
+      const menu = filter.menu;
       menu.style.minWidth = Math.max(190, Math.round(box.width)) + "px";
       menu.style.left = Math.max(8, Math.min(box.left, window.innerWidth - menu.offsetWidth - 8)) + "px";
       const below = box.bottom + 4;
       menu.style.top = (below + menu.offsetHeight > window.innerHeight - 8 && box.top - 4 - menu.offsetHeight > 8 ? box.top - 4 - menu.offsetHeight : below) + "px";
     }
 
-    function toggleSubjectMenu(open) {
-      if (!els.subjectFilterMenu || !els.subjectFilterBtn) return;
-      const show = open === undefined ? els.subjectFilterMenu.hidden : open;
-      els.subjectFilterMenu.hidden = !show;
-      els.subjectFilterBtn.setAttribute("aria-expanded", String(show));
-      if (show) placeSubjectMenu();
+    function toggleMultiMenu(filter, open) {
+      if (!filter.menu || !filter.btn) return;
+      const show = open === undefined ? filter.menu.hidden : open;
+      // One list open at a time.
+      if (show) [subjectFilter, classFilter].forEach((other) => { if (other !== filter) toggleMultiMenu(other, false); });
+      filter.menu.hidden = !show;
+      filter.btn.setAttribute("aria-expanded", String(show));
+      if (show) placeMultiMenu(filter);
     }
+    function toggleSubjectMenu(open) { toggleMultiMenu(subjectFilter, open); }
 
-    function bindSubjectFilter() {
-      if (!els.subjectFilter || !els.subjectFilterBtn || !els.subjectFilterMenu) return;
+    function bindMultiFilter(filter) {
+      filter.root = els[filter.key + "Filter"];
+      filter.btn = els[filter.key + "FilterBtn"];
+      filter.menu = els[filter.key + "FilterMenu"];
+      if (!filter.root || !filter.btn || !filter.menu) return;
       // The filter bar blurs what is behind it, which makes it the frame for anything fixed inside it. The list hangs off the page instead.
-      document.body.appendChild(els.subjectFilterMenu);
-      els.subjectFilterBtn.addEventListener("click", () => toggleSubjectMenu());
-      els.subjectFilterMenu.addEventListener("change", (event) => {
+      document.body.appendChild(filter.menu);
+      filter.btn.addEventListener("click", () => toggleMultiMenu(filter));
+      filter.menu.addEventListener("change", (event) => {
         const box = event.target;
         if (!box || box.type !== "checkbox") return;
-        if (box.hasAttribute("data-subject-all")) setChosenSubjects([]);
-        else setChosenSubjects(box.checked ? subjectFilter.chosen.concat(box.value) : subjectFilter.chosen.filter((subject) => subject !== box.value));
+        const all = box.hasAttribute("data-" + filter.key + "-all");
+        if (all) setChosen(filter, []);
+        else setChosen(filter, box.checked ? filter.chosen.concat(box.value) : filter.chosen.filter((value) => value !== box.value));
         // The list was redrawn; keep the place for a keyboard user.
-        const again = box.hasAttribute("data-subject-all") ? els.subjectFilterMenu.querySelector("[data-subject-all]")
-          : [...els.subjectFilterMenu.querySelectorAll("input[value]")].find((input) => input.value === box.value);
+        const again = all ? filter.menu.querySelector("[data-" + filter.key + "-all]")
+          : [...filter.menu.querySelectorAll("input[value]")].find((input) => input.value === box.value);
         if (again) again.focus();
-        placeSubjectMenu();
+        placeMultiMenu(filter);
         renderAll();
       });
       document.addEventListener("click", (event) => {
-        if (!els.subjectFilterMenu.hidden && !els.subjectFilter.contains(event.target) && !els.subjectFilterMenu.contains(event.target)) toggleSubjectMenu(false);
+        if (!filter.menu.hidden && !filter.root.contains(event.target) && !filter.menu.contains(event.target)) toggleMultiMenu(filter, false);
       });
       document.addEventListener("keydown", (event) => {
-        if (event.key === "Escape" && !els.subjectFilterMenu.hidden) { toggleSubjectMenu(false); els.subjectFilterBtn.focus(); }
+        if (event.key === "Escape" && !filter.menu.hidden) { toggleMultiMenu(filter, false); filter.btn.focus(); }
       });
       // The list is pinned to the screen, so it is moved with its button when the page scrolls or changes size.
-      window.addEventListener("scroll", () => { if (!els.subjectFilterMenu.hidden) placeSubjectMenu(); }, { passive: true });
-      window.addEventListener("resize", () => { if (!els.subjectFilterMenu.hidden) placeSubjectMenu(); });
+      window.addEventListener("scroll", () => { if (!filter.menu.hidden) placeMultiMenu(filter); }, { passive: true });
+      window.addEventListener("resize", () => { if (!filter.menu.hidden) placeMultiMenu(filter); });
     }
 
     function resetFilters(shouldRender = true) {
       state.tableLimits = {};
       els.searchInput.value = "";
-      [els.dashboardLensSelect, els.teacherFilter, els.classFilter, els.gradeFilter, els.bandFilter, els.metFilter, els.groupFilter, els.gapFilter, els.tierFilter].filter(Boolean).forEach((select) => {
+      [els.dashboardLensSelect, els.teacherFilter, els.gradeFilter, els.bandFilter, els.metFilter, els.groupFilter, els.gapFilter, els.tierFilter].filter(Boolean).forEach((select) => {
         select.value = "";
       });
       setChosenSubjects([]);
-      toggleSubjectMenu(false);
+      setChosenClasses([]);
+      toggleMultiMenu(subjectFilter, false);
+      toggleMultiMenu(classFilter, false);
       if (els.dashboardLensSelect) els.dashboardLensSelect.value = "subject";
       if (shouldRender) renderAll();
     }
@@ -9857,7 +9881,9 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
         subjects: chosenSubjects(),
         subject: chosenSubjects().join(" + "),
         teacher: els.teacherFilter?.value || "",
-        className: els.classFilter?.value || "",
+        // Every class ticked, as a list for the filter and as one label for headings and file names.
+        classNames: chosenClasses(),
+        className: chosenClasses().join(" + "),
         grade: els.gradeFilter?.value || "",
         band: els.bandFilter?.value || "",
         met: els.metFilter?.value || "",
@@ -9880,7 +9906,7 @@ Spring 2026,Fall 2025,North Valley,Maple School,Rivera,Period 2,Science,Science,
         }
         if (filters.subjects.length && !filters.subjects.includes(row.subject)) return false;
         if (filters.teacher && row.teacher !== filters.teacher) return false;
-        if (filters.className && row.className !== filters.className) return false;
+        if (filters.classNames.length && !filters.classNames.includes(row.className)) return false;
         if (filters.grade && row.studentGrade !== filters.grade) return false;
         if (filters.band && (isBaselineMode() ? row.currentBand.name : row.endBand.name) !== filters.band) return false;
         if (filters.tier && row.currentTier.key !== filters.tier) return false;
@@ -13754,7 +13780,7 @@ Suggested next steps: prioritize Intensive Support and Targeted Support students
       "sec-goals": {
         what: "Norm-referenced RIT targets for the next reporting point: the typical gain a peer makes, a keep-pace target, the grade-level target and the stretch above typical some students need. Where a fall export carries NWEA's own projection, that figure leads.",
         read: "Keep pace means holding your relative position; grade level means reaching the norm mean. Typical gain comes from the difference between two norm means, not from NWEA's projection for an individual student. The norm table built in is a reference, not the official study.",
-        act: "Print the goal sheets, set a written target for every student who needs above-typical growth, and re-upload after the next window so the target becomes a result. Use Columns to show only the columns you need; hiding a column does not change the CSV. When this page is hosted, each student's plan page also carries one QR code for their family: it opens a plain-language page, in English and Arabic, that sets each result against NWEA's projected target. The link holds scores only, after the #, so it never reaches a server, and no name, ID or school.",
+        act: "Print the goal sheets, set a written target for every student who needs above-typical growth, and re-upload after the next window so the target becomes a result. Use Columns to show only the columns you need; hiding a column does not change the CSV. A sheet showing one subject, or Reading and Language together, is one page: scores and targets at the top, the plan they write underneath. Any other mix of subjects prints as two pages, the data and then the plan; filter to one subject for one page each. When this page is hosted, the sheet also carries one QR code for their family: it opens a plain-language page, in English and Arabic, that sets each result against NWEA's projected target. The link holds scores only, after the #, so it never reaches a server, and no name, ID or school.",
         baseline: {
           what: "Norm-referenced RIT targets for the end of this school year, so the winter or spring upload has something to measure against: the typical gain, a keep-pace target, the grade-level target and the stretch above typical some students need. Where the export carries NWEA's own projection for the window ahead, that figure leads."
         }
@@ -23288,11 +23314,11 @@ ${sheets.join("\n")}
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
-  /* A student's goal sheet is two pages, the two sides of one sheet of paper,
-     and that is a limit, not a target. Each page is therefore exactly one
-     page tall: fitGoalSheets() measures it before printing and shrinks it to
-     fit, and the box clips anything still past the edge instead of letting
-     it run onto a third page. */
+  /* A student's goal sheet is one page, or two for a student with too much
+     to fit one at a readable size. Each page is exactly one page tall:
+     measureGoalSheets() measures it before printing and it is shrunk to fit,
+     and the box clips anything still past the edge instead of letting it run
+     onto another page. */
   .sheet { position: relative; width: 210mm; height: 293mm; overflow: hidden; padding: 0; page-break-after: always; break-after: page; }
   .sheet:last-child { page-break-after: auto; break-after: auto; }
   .sheet-fit { transform-origin: 0 0; transform: scale(var(--fit, 1)); width: calc(100% / var(--fit, 1)); padding-bottom: 8mm; }
@@ -23413,6 +23439,31 @@ ${sheets.join("\n")}
   .gs-family p { margin: 0 0 1mm; font-size: 9.5pt; line-height: 1.3; }
   .gs-page-plan.has-family .gs-write.is-tall { height: 24mm; }
   .gs-page-plan.has-family .gs-write.is-mid { height: 16mm; }
+  /* One page for the whole sheet: the data at the top, the student's plan
+     under it. Tighter than the two-page sheet, with fewer ruled lines, so a
+     student with up to three subjects fits at full size. */
+  .gs-single .gs-head { padding: 5.5mm 16mm 4.5mm; }
+  .gs-single .gs-head h1 { font-size: 18pt; }
+  .gs-single .gs-section { margin-top: 3mm; }
+  .gs-single .gs-section > h2 { margin-bottom: 2.5mm; font-size: 9pt; padding-bottom: 1mm; }
+  .gs-single .gs-subjects { gap: 2mm; }
+  .gs-single .gs-subject { padding: 2.5mm 4.5mm; }
+  .gs-single .gs-now b { font-size: 20pt; }
+  .gs-single .gs-target { padding: 2.2mm 3.5mm; }
+  .gs-single .gs-target b { font-size: 12.5pt; }
+  .gs-single .gs-prompt { margin: -1.5mm 0 0.5mm; }
+  .gs-single .gs-write { height: 15.9mm; }
+  .gs-single .gs-write.is-tall { height: 21.2mm; }
+  .gs-single .gs-write.is-short { height: 10.6mm; }
+  .gs-single .gs-sign { margin-top: 5mm; }
+  .gs-single .gs-family { margin-top: 4mm; padding: 2mm 3mm; }
+  .gs-single .gs-qr { flex-basis: 27mm; width: 27mm; height: 27mm; }
+  .gs-single .gs-foot { margin-top: 3.5mm; }
+  .gs-plan-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 7mm; }
+  .gs-focuslist { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.2mm; }
+  .gs-focuslist li { font-size: 9pt; line-height: 1.3; }
+  .gs-focuslist li b { margin-right: 2mm; }
+  .gs-focuslist .gs-focus { display: inline; font-size: 9pt; }
   .gs-sign { display: flex; gap: 10mm; margin-top: 7mm; font-size: 9.5pt; font-weight: 700; color: #4a5568; }
   .gs-sign span { flex: 1 1 0; display: flex; align-items: baseline; gap: 3mm; }
   .gs-sign i { flex: 1 1 auto; border-bottom: 0.35mm solid #10151f; height: 5mm; }
@@ -23436,10 +23487,12 @@ ${sheets.join("\n")}
     // by halving the gap between one that fits and one that does not.
     const GOAL_SHEET_FIT_MM = 289;
     const GOAL_SHEET_MAX_SUBJECTS = 8;
-    function fitGoalSheets(html, subjectCounts) {
+    // A one-page sheet that would have to shrink below this to fit prints as
+    // two pages instead: below it the writing lines get too tight to use.
+    const GOAL_SHEET_ONE_PAGE_MIN = 0.82;
+    function measureGoalSheets(html) {
       const pxPerMm = 96 / 25.4;
       const limit = GOAL_SHEET_FIT_MM * pxPerMm;
-      let fits = null;
       let frame = null;
       try {
         frame = document.createElement("iframe");
@@ -23454,9 +23507,12 @@ ${sheets.join("\n")}
         doc.close();
         doc.documentElement.style.overflow = "hidden";
         const nodes = [...doc.querySelectorAll(".sheet-fit")];
-        const measured = nodes.map((node) => {
-          const natural = node.offsetHeight;
-          if (!(natural > 0)) throw new Error("not laid out");
+        // Read every natural height first, while nothing has been scaled, so
+        // the browser lays the document out once rather than once a page.
+        const naturals = nodes.map((node) => node.offsetHeight);
+        if (naturals.some((height) => !(height > 0))) throw new Error("not laid out");
+        return nodes.map((node, index) => {
+          const natural = naturals[index];
           if (natural <= limit) return 1;
           const fitsAt = (scale) => {
             node.style.setProperty("--fit", String(scale));
@@ -23472,24 +23528,16 @@ ${sheets.join("\n")}
           }
           return Math.floor(low * 1000) / 1000;
         });
-        fits = measured.length === nodes.length ? measured : null;
       } catch (error) {
-        fits = null;
+        return null;
       } finally {
         if (frame) frame.remove();
       }
-      // Without a measurement, scale by how many subjects there are: a page
-      // runs to about 160mm plus 40mm for each subject.
-      const estimate = (sheetIndex) => {
-        const count = subjectCounts && subjectCounts[Math.floor(sheetIndex / 2)];
-        return count > 3 ? Math.floor(Math.min(1, 270 / (160 + 40 * count)) * 1000) / 1000 : 1;
-      };
-      let index = 0;
-      return html.replace(/<div class="sheet-fit">/g, () => {
-        const scale = fits ? fits[index] : estimate(index);
-        index += 1;
-        return scale < 1 ? '<div class="sheet-fit" style="--fit:' + scale + '">' : '<div class="sheet-fit">';
-      });
+    }
+
+    // Writes a page's scale into it, so the printed file needs no script.
+    function fitGoalSheetPage(section, scale) {
+      return scale < 1 ? section.replace('<div class="sheet-fit">', '<div class="sheet-fit" style="--fit:' + scale + '">') : section;
     }
 
     // <family-core> generated by build/build-family.mjs from family/core.js and family/qr.js. Do not edit here.
@@ -24202,7 +24250,10 @@ ${sheets.join("\n")}
         if (!byStudent.has(key)) byStudent.set(key, []);
         byStudent.get(key).push(row);
       });
-      const GOAL_SHEET_LIMIT = 200;
+      // A coordinator printing a department needs several classes at once,
+      // and a sheet is one page, so the ceiling is generous; past it the
+      // teacher is told and asked to filter.
+      const GOAL_SHEET_LIMIT = 600;
       const entries = [...byStudent.entries()];
       const printed = entries.slice(0, GOAL_SHEET_LIMIT);
       if (entries.length > printed.length) {
@@ -24210,16 +24261,14 @@ ${sheets.join("\n")}
           " students. Filter to a class to print the rest.", "info");
       }
       const floor = state.strandAnalysis ? state.strandAnalysis.floor : AREA_MIN_FLOOR;
-      const subjectCounts = [];
       let cutSubjects = 0;
       let familyLinks = 0;
-      const sheets = printed.map(([, allRows]) => {
+      const students = printed.map(([, allRows]) => {
         // Past this many subjects the page is shrunk below a size a child can
         // read, so the rest are left off and the teacher is told.
         const allSubjects = latestSubjectRecords(allRows);
         const subjects = allSubjects.slice(0, GOAL_SHEET_MAX_SUBJECTS);
         if (allSubjects.length > subjects.length) cutSubjects += 1;
-        subjectCounts.push(subjects.length);
         const studentRows = subjects.map((entry) => entry.current);
         const first = studentRows[0];
         const familyBlock = familyBlockHTML(studentRows);
@@ -24230,33 +24279,52 @@ ${sheets.join("\n")}
           first.className && first.className !== "Missing" ? "Class " + first.className : "",
           currentWindowName()
         ].filter(Boolean).join("  ·  ");
-        return '<section class="sheet"><div class="sheet-fit">' +
-          '<header class="gs-head"><span class="gs-kicker">My learning goals</span>' +
+        const head = (kicker) => '<header class="gs-head"><span class="gs-kicker">' + kicker + "</span>" +
           "<h1>" + escapeHTML(first.studentName) + "</h1>" +
-          "<p>" + escapeHTML(meta) + "</p></header>" +
-          '<div class="gs-body">' +
-          '<div class="gs-section"><h2>Where I am now</h2>' +
+          "<p>" + escapeHTML(meta) + "</p></header>";
+        const whereNow = '<div class="gs-section"><h2>Where I am now</h2>' +
           '<div class="gs-subjects">' + subjects.map(goalSheetSubject).join("") + "</div>" +
           (repeated ? '<p class="gs-note">' + escapeHTML("Where I tested more than once, this is my latest test.") + "</p>" : "") +
+          "</div>";
+        const areas = goalSheetAreas(studentRows, floor);
+        const foot = '<p class="gs-foot">' + escapeHTML(
+          (studentRows.some((row) => row.forwardProjection)
+            ? "My targets are NWEA's projection of my growth, from where I started."
+            : "My next steps are the growth typical for my grade over this time.") +
+          (studentRows.some((row) => goalSheetGradeLevel(row))
+            ? " US norms are the typical scores of students in each US grade at the same time of year, and a grade level here shows where one test sits on them. Every student has a next target, whatever their level."
+            : "")) + "</p>";
+        const sign = '<div class="gs-sign"><span>Me <i></i></span><span>My teacher <i></i></span><span>Date <i></i></span></div>';
+        const focusLines = subjects.map((entry) => {
+          const line = goalSheetFocusLine(entry.current, floor);
+          return line ? "<li><b>" + escapeHTML(entry.current.subject) + "</b>" + line + "</li>" : "";
+        }).filter(Boolean);
 
-          "</div>" +
-          goalSheetAreas(studentRows, floor) +
-          "</div>" +
-          '<p class="gs-foot">' + escapeHTML(
-            (studentRows.some((row) => row.forwardProjection)
-              ? "My targets are NWEA's projection of my growth, from where I started."
-              : "My next steps are the growth typical for my grade over this time.") +
-            (studentRows.some((row) => goalSheetGradeLevel(row))
-              ? " US norms are the typical scores of students in each US grade at the same time of year, and a grade level here shows where one test sits on them. Every student has a next target, whatever their level."
-              : "")) + "</p>" +
-          "</div></section>" +
-          // Page two is the student's, not the data's: the targets repeated
-          // in one line each so the numbers are in front of them, then room
-          // to write. The data page never shares a sheet with the plan.
-          '<section class="sheet gs-page-plan' + (familyBlock ? " has-family" : "") + '"><div class="sheet-fit">' +
-          '<header class="gs-head"><span class="gs-kicker">My plan</span>' +
-          "<h1>" + escapeHTML(first.studentName) + "</h1>" +
-          "<p>" + escapeHTML(meta) + "</p></header>" +
+        // One page: the data, then the student's plan under it. The numbers
+        // are on the cards above, so the plan names only the part of each
+        // subject to start with, where there is one to name.
+        const one = '<section class="sheet gs-single gs-page-plan' + (familyBlock ? " has-family" : "") + '"><div class="sheet-fit">' +
+          head("My learning goals") +
+          '<div class="gs-body">' + whereNow + areas +
+          (focusLines.length ? '<div class="gs-section"><h2>The part to work on first</h2><ul class="gs-focuslist">' + focusLines.join("") + "</ul></div>" : "") +
+          '<div class="gs-section"><h2>The goal I am setting myself</h2>' +
+          '<p class="gs-prompt">One thing I want to be able to do by then, in my own words.</p><div class="gs-write"></div></div>' +
+          '<div class="gs-plan-cols">' +
+          '<div class="gs-section"><h2>What I will do to get there</h2>' +
+          '<p class="gs-prompt">' + escapeHTML(focusLines.length ? "What I will practise, when, and how often. Start with the part named above." : "What I will practise, when, and how often.") + '</p><div class="gs-write is-tall"></div></div>' +
+          '<div class="gs-section"><h2>How my teacher will help</h2>' +
+          '<p class="gs-prompt">' + escapeHTML("What we agree together.") + '</p><div class="gs-write is-tall"></div></div>' +
+          "</div>" + sign + familyBlock + "</div>" + foot +
+          "</div></section>";
+
+        // Two pages, for a student with too much on one: the data page, then
+        // the plan page with the targets repeated in one line each.
+        const two = ['<section class="sheet"><div class="sheet-fit">' +
+          head("My learning goals") +
+          '<div class="gs-body">' + whereNow + areas + "</div>" + foot +
+          "</div></section>",
+        '<section class="sheet gs-page-plan' + (familyBlock ? " has-family" : "") + '"><div class="sheet-fit">' +
+          head("My plan") +
           '<div class="gs-body">' +
           '<div class="gs-section"><h2>My targets, and the part to work on first</h2><ul class="gs-targets">' +
           subjects.map((entry) => goalSheetTargetLine(entry, floor)).join("") + "</ul></div>" +
@@ -24265,13 +24333,38 @@ ${sheets.join("\n")}
           '<div class="gs-section"><h2>What I will do to get there</h2>' +
           '<p class="gs-prompt">The practice and the habits: what I will do, when, and how often. Start with the part named above.</p><div class="gs-write is-tall"></div></div>' +
           '<div class="gs-section"><h2>How my teacher will help</h2><div class="gs-write is-mid"></div></div>' +
-          '<div class="gs-sign"><span>Me <i></i></span><span>My teacher <i></i></span><span>Date <i></i></span></div>' +
-          familyBlock +
-          "</div></div></section>";
+          sign + familyBlock +
+          "</div></div></section>"];
+        // One page for one subject, or for English: Reading and Language
+        // together. Any other mix keeps the data and the plan on two pages.
+        const names = subjects.map((entry) => String(entry.current.subject || ""));
+        const english = names.length === 2 && names.every((name) => /^(reading|language)/i.test(name)) && names[0] !== names[1];
+        return { one, two, subjects: subjects.length, onePageAllowed: names.length === 1 || english };
+      });
+      const open = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' +
+        escapeHTML("Growth goal sheets") + "</title><style>" + GOAL_SHEET_CSS + "</style></head><body>";
+      const close = "</body></html>";
+      // A sheet that may go on one page does, where it fits at a readable
+      // size; without a measurement it is taken to fit.
+      const candidates = students.filter((student) => student.onePageAllowed);
+      const candidateFits = candidates.length ? measureGoalSheets(open + candidates.map((student) => student.one).join("") + close) : [];
+      const oneFits = new Map(candidates.map((student, index) => [student, candidateFits ? candidateFits[index] : 1]));
+      const onePage = students.map((student) => student.onePageAllowed && oneFits.get(student) >= GOAL_SHEET_ONE_PAGE_MIN);
+      const twoSections = students.flatMap((student, index) => (onePage[index] ? [] : student.two));
+      const twoFits = twoSections.length ? measureGoalSheets(open + twoSections.join("") + close) : [];
+      // Without a measurement, scale by how many subjects there are: a page
+      // runs to about 160mm plus 40mm for each subject.
+      const estimate = (count) => (count > 3 ? Math.floor(Math.min(1, 270 / (160 + 40 * count)) * 1000) / 1000 : 1);
+      let twoAt = 0;
+      const pages = students.map((student, index) => {
+        if (onePage[index]) return fitGoalSheetPage(student.one, oneFits.get(student));
+        return student.two.map((section) => {
+          const scale = twoFits ? twoFits[twoAt] : estimate(student.subjects);
+          twoAt += 1;
+          return fitGoalSheetPage(section, scale);
+        }).join("");
       }).join("");
-      const html = fitGoalSheets('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' +
-        escapeHTML("Growth goal sheets") + "</title><style>" + GOAL_SHEET_CSS + "</style></head><body>" +
-        sheets + "</body></html>", subjectCounts);
+      const html = open + pages + close;
       if (!familyLinks) {
         toast(familyPageURL()
           ? "No family QR code: these records carry no results to link."
